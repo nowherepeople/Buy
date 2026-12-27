@@ -1,3 +1,4 @@
+
 name: NOVA Quest 3S Builder
 
 on:
@@ -20,54 +21,27 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '17'
 
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '8.9'
 
       - name: Accept Android SDK licenses and install packages
         shell: bash
         run: |
           set -e
-
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
           mkdir -p "$ANDROID_HOME/licenses"
-
-          printf '%s\n' \
-            "8933bad161af4178b1185d1a37fbf41ea5269c55" \
-            "d56f5187479451eabf01fb78af6dfcb131a6481e" \
-            "24333f8a63b6825ea9c5514f83c2829b004d1fee" \
-            > "$ANDROID_HOME/licenses/android-sdk-license"
-
-          printf '%s\n' \
-            "84831b9409646a918e30573bab4c9c91346d8abd" \
-            "504667f4c0de7af1a06de9f4b1727b84351f2910" \
-            > "$ANDROID_HOME/licenses/android-sdk-preview-license"
-
-          printf '%s\n' \
-            "601085b94cd77f0b54ff86406957099ebe79c4d6" \
-            > "$ANDROID_HOME/licenses/android-googletv-license"
-
-          printf '%s\n' \
-            "33b6a2b64607f11b759f320ef9dff4ae5c47d97a" \
-            > "$ANDROID_HOME/licenses/google-gdk-license"
-
-          printf '%s\n' \
-            "d975f751698a77b662f1254ddbeed3901e976f5a" \
-            > "$ANDROID_HOME/licenses/intel-android-extra-license"
-
-          printf '%s\n' \
-            "859f317696f67ef3d7f30a50a5560e7834b43903" \
-            > "$ANDROID_HOME/licenses/android-sdk-arm-dbt-license"
 
           yes | "$SDKMANAGER" --licenses || true
 
           "$SDKMANAGER" --install \
             "platform-tools" \
-            "platforms;android-37"
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Generate NOVA project
         shell: bash
@@ -95,8 +69,8 @@ jobs:
 
           cat > Nova/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '9.4.0' apply false
-              id 'org.jetbrains.kotlin.android' version '2.4.20' apply false
+              id 'com.android.application' version '8.7.3' apply false
+              id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
           }
           EOF
 
@@ -113,7 +87,7 @@ jobs:
 
           android {
               namespace 'dev.nova.rooter'
-              compileSdk 37
+              compileSdk 35
 
               defaultConfig {
                   applicationId 'dev.nova.rooter'
@@ -214,21 +188,12 @@ jobs:
                   return e
               }
 
-              private fun button(
-                  title: String,
-                  action: () -> Unit
-              ) {
+              private fun button(title: String, action: () -> Unit) {
                   val b = Button(this)
                   b.text = title
                   b.setTextColor(Color.WHITE)
                   b.setBackgroundColor(Color.rgb(25, 65, 100))
-                  root.addView(
-                      b,
-                      LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.WRAP_CONTENT
-                      )
-                  )
+                  root.addView(b)
                   b.setOnClickListener { action() }
               }
 
@@ -242,10 +207,9 @@ jobs:
                   }.start()
               }
 
-              private fun getHost(): String =
-                  ip.text.toString().trim()
+              private fun getHost() = ip.text.toString().trim()
 
-              private fun getPort(field: EditText): Int? =
+              private fun getPort(field: EditText) =
                   field.text.toString().trim().toIntOrNull()
 
               private fun pairDevice() {
@@ -263,8 +227,7 @@ jobs:
                   runBackground {
                       Kadb.pair(host, port, code)
                       runOnUiThread { pairingCode.text.clear() }
-                      log("PAIRING COMPLETED.")
-                      log("Now enter the normal debugging port.")
+                      log("Pairing completed. Enter the debugging port.")
                   }
               }
 
@@ -367,9 +330,7 @@ jobs:
                       InputType.TYPE_CLASS_NUMBER
                   )
 
-                  button("PAIR HEADSET") {
-                      pairDevice()
-                  }
+                  button("PAIR HEADSET") { pairDevice() }
 
                   connectPort = input(
                       "WIRELESS DEBUGGING PORT",
@@ -377,23 +338,10 @@ jobs:
                       InputType.TYPE_CLASS_NUMBER
                   )
 
-                  button("CONNECT HEADSET") {
-                      connectDevice()
-                  }
-
-                  button("CHECK ADB CONNECTION") {
-                      connectDevice()
-                  }
-
-                  label("DEVICE TOOLS")
-
-                  button("DEVICE INFORMATION") {
-                      deviceInfo()
-                  }
-
-                  button("CHECK ROOT STATUS") {
-                      checkRoot()
-                  }
+                  button("CONNECT HEADSET") { connectDevice() }
+                  button("CHECK ADB CONNECTION") { connectDevice() }
+                  button("DEVICE INFORMATION") { deviceInfo() }
+                  button("CHECK ROOT STATUS") { checkRoot() }
 
                   button("ROOT HEADSET") {
                       log("No verified root exploit is included.")
@@ -404,9 +352,7 @@ jobs:
                       startActivity(
                           Intent(
                               Intent.ACTION_VIEW,
-                              Uri.parse(
-                                  "https://github.com/justbytee/tiramisu"
-                              )
+                              Uri.parse("https://github.com/justbytee/tiramisu")
                           )
                       )
                   }
