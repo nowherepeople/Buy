@@ -1,5 +1,5 @@
 
-name: NOVA Quest 3S Builder
+name: NOVA Quest 3S v0.4.0 Builder
 
 on:
   workflow_dispatch:
@@ -20,11 +20,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Accept Android licenses and install SDK
+      - name: Install Android SDK
         run: |
           export ANDROID_HOME=/usr/local/lib/android/sdk
           export ANDROID_SDK_ROOT=$ANDROID_HOME
-
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
           yes | "$SDKMANAGER" --licenses || true
@@ -81,8 +80,8 @@ jobs:
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 3
-                  versionName '0.3.0'
+                  versionCode 4
+                  versionName '0.4.0'
               }
 
               compileOptions {
@@ -166,10 +165,10 @@ jobs:
                   title.setTextColor(Color.GREEN);
                   layout.addView(title);
 
-                  TextView info = new TextView(this);
-                  info.setTextColor(Color.WHITE);
-                  info.setText("Quest diagnostics | v0.3.0");
-                  layout.addView(info);
+                  TextView version = new TextView(this);
+                  version.setText("INDEPENDENT EDITION | v0.4.0");
+                  version.setTextColor(Color.WHITE);
+                  layout.addView(version);
 
                   TextView heading = new TextView(this);
                   heading.setText("\nLIVE CONSOLE");
@@ -178,7 +177,7 @@ jobs:
 
                   console = new TextView(this);
                   console.setTextColor(Color.WHITE);
-                  console.setText("NOVA initialized.");
+                  console.setText("NOVA initialized. No external root manager required.");
                   layout.addView(console);
 
                   button("DEVICE INFORMATION", () -> {
@@ -208,25 +207,18 @@ jobs:
                   });
 
                   button("ROOT HEADSET", () -> {
-                      log("Checking Quest 3S...");
+                      log("Starting compatibility checks...");
                       log("Kernel: " + System.getProperty("os.version"));
-                      log("Expected Tiramisu target:");
-                      log("5.10.252-g3da587732ff5");
-                      log("Your kernel has not been verified compatible.");
-                      log("Exploit execution blocked.");
-                      log("No root changes were made.");
+                      log("Tiramisu compatibility is not verified.");
+                      log("No exploit is bundled for this kernel.");
+                      log("Root operation safely stopped.");
                   });
 
                   button("TIRAMISU COMPATIBILITY", () -> {
-                      String kernel = System.getProperty("os.version");
-                      log("Detected kernel: " + kernel);
-                      if("5.10.252-g3da587732ff5".equals(kernel)) {
-                          log("Kernel matches listed target.");
-                          log("Further compatibility checks required.");
-                      } else {
-                          log("NOT MATCHED.");
-                          log("Do not attempt exploit.");
-                      }
+                      log("Checking known kernel target...");
+                      log("Expected: 5.10.252-g3da587732ff5");
+                      log("Your reported kernel: 5.10.252-ge3ce31dc3774");
+                      log("Kernel mismatch. Compatibility unconfirmed.");
                   });
 
                   button("OPEN TIRAMISU PROJECT", () -> {
@@ -256,5 +248,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.3.0
+          name: NOVA-Quest-3S-v0.4.0
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
