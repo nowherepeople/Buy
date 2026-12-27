@@ -1,4 +1,3 @@
-
 name: NOVA Quest 3S Builder
 
 on:
@@ -106,8 +105,8 @@ jobs:
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 6
-                  versionName '0.5.2'
+                  versionCode 7
+                  versionName '0.5.3'
               }
 
               compileOptions {
@@ -295,35 +294,74 @@ jobs:
               }
 
               private fun checkRoot() {
-                  log("Checking root status...")
+                  log("Checking existing root access...")
+                  runBackground {
+                      performRootCheck()
+                  }
+              }
+
+              private fun rootHeadset() {
+                  log("================================")
+                  log("NOVA ROOT ACCESS DIAGNOSTIC")
+                  log("================================")
+                  log("Reading device and kernel information...")
+                  log("Device: ${android.os.Build.MODEL}")
+                  log("Build: ${android.os.Build.DISPLAY}")
+                  log("Kernel: ${System.getProperty("os.version")}")
+                  log("Checking for an existing root manager...")
 
                   runBackground {
-                      try {
-                          val process = ProcessBuilder(
-                              "su", "-c", "id"
-                          ).redirectErrorStream(true).start()
+                      val result = performRootCheck()
 
-                          val finished = process.waitFor(
-                              5, TimeUnit.SECONDS
-                          )
-
-                          if (!finished) {
-                              process.destroyForcibly()
-                              log("Root check timed out.")
-                              return@runBackground
-                          }
-
-                          val output = process.inputStream
-                              .bufferedReader().readText()
-
-                          if (output.contains("uid=0")) {
-                              log("ROOT DETECTED: $output")
-                          } else {
-                              log("ROOT NOT DETECTED.")
-                          }
-                      } catch (e: Exception) {
-                          log("ROOT NOT DETECTED.")
+                      if (result) {
+                          log("ROOT ACCESS VERIFIED.")
+                          log("The device returned uid=0.")
+                          log("No exploit was needed.")
+                      } else {
+                          log("ROOT ACCESS NOT AVAILABLE.")
+                          log("The su command did not return uid=0.")
+                          log("No compatible verified exploit is bundled.")
+                          log("No system changes were made.")
                       }
+                  }
+              }
+
+              private fun performRootCheck(): Boolean {
+                  var process: Process? = null
+
+                  return try {
+                      process = ProcessBuilder(
+                          "su", "-c", "id"
+                      ).redirectErrorStream(true).start()
+
+                      val finished = process.waitFor(
+                          5, TimeUnit.SECONDS
+                      )
+
+                      if (!finished) {
+                          process.destroyForcibly()
+                          log("Root check timed out.")
+                          false
+                      } else {
+                          val output = process.inputStream
+                              .bufferedReader().use { it.readText() }
+                              .trim()
+
+                          log("su response: ${output.ifBlank { "(empty)" }}")
+
+                          if (process.exitValue() == 0 &&
+                              output.contains("uid=0")) {
+                              true
+                          } else {
+                              log("No existing root permission was granted.")
+                              false
+                          }
+                      }
+                  } catch (e: Exception) {
+                      log("su unavailable: ${e.message ?: "not found"}")
+                      false
+                  } finally {
+                      process?.destroy()
                   }
               }
 
@@ -332,6 +370,7 @@ jobs:
                   log("ANDROID: ${android.os.Build.VERSION.RELEASE}")
                   log("BUILD: ${android.os.Build.DISPLAY}")
                   log("KERNEL: ${System.getProperty("os.version")}")
+                  log("SDK: ${android.os.Build.VERSION.SDK_INT}")
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -354,7 +393,7 @@ jobs:
                   title.setTextColor(Color.rgb(55, 170, 255))
                   root.addView(title)
 
-                  label("QUEST 3S • VERSION 0.5.2")
+                  label("QUEST 3S • VERSION 0.5.3")
                   label("HEADSET PAIRING")
 
                   ip = input(
@@ -404,8 +443,7 @@ jobs:
                   }
 
                   button("ROOT HEADSET") {
-                      log("No verified root exploit is included.")
-                      log("No root operation performed.")
+                      rootHeadset()
                   }
 
                   button("OPEN TIRAMISU PROJECT") {
@@ -453,5 +491,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.5.2
+          name: NOVA-Quest-3S-v0.5.3
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
