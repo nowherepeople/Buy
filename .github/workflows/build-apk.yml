@@ -1,4 +1,3 @@
-
 name: NOVA Quest 3S Builder
 
 on:
@@ -28,10 +27,44 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Install Android SDK
+      - name: Accept Android SDK licenses and install packages
+        shell: bash
         run: |
+          set -e
+
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          mkdir -p "$ANDROID_HOME/licenses"
+
+          printf '%s\n' \
+            "8933bad161af4178b1185d1a37fbf41ea5269c55" \
+            "d56f5187479451eabf01fb78af6dfcb131a6481e" \
+            "24333f8a63b6825ea9c5514f83c2829b004d1fee" \
+            > "$ANDROID_HOME/licenses/android-sdk-license"
+
+          printf '%s\n' \
+            "84831b9409646a918e30573bab4c9c91346d8abd" \
+            "504667f4c0de7af1a06de9f4b1727b84351f2910" \
+            > "$ANDROID_HOME/licenses/android-sdk-preview-license"
+
+          printf '%s\n' \
+            "601085b94cd77f0b54ff86406957099ebe79c4d6" \
+            > "$ANDROID_HOME/licenses/android-googletv-license"
+
+          printf '%s\n' \
+            "33b6a2b64607f11b759f320ef9dff4ae5c47d97a" \
+            > "$ANDROID_HOME/licenses/google-gdk-license"
+
+          printf '%s\n' \
+            "d975f751698a77b662f1254ddbeed3901e976f5a" \
+            > "$ANDROID_HOME/licenses/intel-android-extra-license"
+
+          printf '%s\n' \
+            "859f317696f67ef3d7f30a50a5560e7834b43903" \
+            > "$ANDROID_HOME/licenses/android-sdk-arm-dbt-license"
+
           yes | "$SDKMANAGER" --licenses || true
+
           "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-37"
@@ -135,7 +168,6 @@ jobs:
           import android.os.Bundle
           import android.graphics.Color
           import android.view.Gravity
-          import android.view.View
           import android.widget.*
           import android.content.Intent
           import android.net.Uri
@@ -144,7 +176,6 @@ jobs:
           import java.util.concurrent.TimeUnit
 
           class MainActivity : Activity() {
-
               private lateinit var root: LinearLayout
               private lateinit var console: TextView
               private lateinit var ip: EditText
@@ -229,7 +260,6 @@ jobs:
                   }
 
                   log("Starting ADB wireless pairing...")
-
                   runBackground {
                       Kadb.pair(host, port, code)
                       runOnUiThread { pairingCode.text.clear() }
@@ -248,7 +278,6 @@ jobs:
                   }
 
                   log("Connecting to ADB...")
-
                   runBackground {
                       Kadb.create(host, port).use { adb ->
                           val response = adb.shell("echo NOVA_CONNECTED")
