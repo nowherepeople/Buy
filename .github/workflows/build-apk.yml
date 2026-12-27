@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -26,26 +27,29 @@ jobs:
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.6.0'
 
       - name: Accept Android SDK licenses and install packages
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
           mkdir -p "$ANDROID_HOME/licenses"
 
-          yes | "$SDKMANAGER" --licenses || true
+          yes | "$SDKMANAGER" --licenses
 
           "$SDKMANAGER" --install \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
       - name: Generate NOVA project
         shell: bash
         run: |
+          set -euo pipefail
+
           mkdir -p Nova/app/src/main/java/dev/nova/rooter
 
           cat > Nova/settings.gradle <<'EOF'
@@ -72,13 +76,14 @@ jobs:
 
           cat > Nova/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.7.3' apply false
-              id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+              id 'com.android.application' version '9.4.0' apply false
+              id 'org.jetbrains.kotlin.android' version '2.4.20' apply false
           }
           EOF
 
           cat > Nova/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx3g
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
           android.useAndroidX=true
           EOF
 
@@ -90,14 +95,14 @@ jobs:
 
           android {
               namespace 'dev.nova.rooter'
-              compileSdk 35
+              compileSdk 36
 
               defaultConfig {
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 5
-                  versionName '0.5.0'
+                  versionCode 6
+                  versionName '0.6.0'
               }
 
               compileOptions {
@@ -117,8 +122,9 @@ jobs:
 
           cat > Nova/app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET"/>
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
               <application
                   android:theme="@android:style/Theme.Material.NoActionBar"
@@ -129,10 +135,12 @@ jobs:
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
+
                       <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -150,9 +158,11 @@ jobs:
           import android.net.Uri
           import android.text.InputType
           import com.flyfishxu.kadb.Kadb
+          import kotlinx.coroutines.runBlocking
           import java.util.concurrent.TimeUnit
 
           class MainActivity : Activity() {
+
               private lateinit var root: LinearLayout
               private lateinit var console: TextView
               private lateinit var ip: EditText
@@ -162,7 +172,9 @@ jobs:
 
               private fun log(message: String) {
                   runOnUiThread {
-                      console.append("\n> $message")
+                      if (::console.isInitialized) {
+                          console.append("\n> $message")
+                      }
                   }
               }
 
@@ -181,22 +193,35 @@ jobs:
                   type: Int
               ): EditText {
                   label(title)
+
                   val e = EditText(this)
                   e.hint = hint
                   e.inputType = type
                   e.setSingleLine(true)
                   e.setTextColor(Color.WHITE)
                   e.setHintTextColor(Color.GRAY)
+
                   root.addView(e)
                   return e
               }
 
-              private fun button(title: String, action: () -> Unit) {
+              private fun button(
+                  title: String,
+                  action: () -> Unit
+              ) {
                   val b = Button(this)
                   b.text = title
                   b.setTextColor(Color.WHITE)
                   b.setBackgroundColor(Color.rgb(25, 65, 100))
-                  root.addView(b)
+
+                  root.addView(
+                      b,
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
+                  )
+
                   b.setOnClickListener { action() }
               }
 
@@ -210,10 +235,13 @@ jobs:
                   }.start()
               }
 
-              private fun getHost() = ip.text.toString().trim()
+              private fun getHost(): String {
+                  return ip.text.toString().trim()
+              }
 
-              private fun getPort(field: EditText) =
-                  field.text.toString().trim().toIntOrNull()
+              private fun getPort(field: EditText): Int? {
+                  return field.text.toString().trim().toIntOrNull()
+              }
 
               private fun pairDevice() {
                   val host = getHost()
@@ -221,16 +249,25 @@ jobs:
                   val code = pairingCode.text.toString().trim()
 
                   if (host.isBlank() || port == null ||
-                      code.length != 6 || !code.all { it.isDigit() }) {
+                      code.length != 6 ||
+                      !code.all { it.isDigit() }) {
                       log("Enter IP, pairing port, and six-digit code.")
                       return
                   }
 
                   log("Starting ADB wireless pairing...")
+
                   runBackground {
-                      Kadb.pair(host, port, code)
-                      runOnUiThread { pairingCode.text.clear() }
-                      log("Pairing completed. Enter the debugging port.")
+                      runBlocking {
+                          Kadb.pair(host, port, code)
+                      }
+
+                      runOnUiThread {
+                          pairingCode.text.clear()
+                      }
+
+                      log("Pairing completed.")
+                      log("Enter the normal debugging port next.")
                   }
               }
 
@@ -244,19 +281,25 @@ jobs:
                   }
 
                   log("Connecting to ADB...")
+
                   runBackground {
                       Kadb.create(host, port).use { adb ->
                           val response = adb.shell("echo NOVA_CONNECTED")
+
                           if (response.exitCode != 0) {
-                              throw Exception(response.output)
+                              throw Exception(
+                                  response.allOutput
+                              )
                           }
-                          log("CONNECTED: ${response.output.trim()}")
+
+                          log("CONNECTED: ${response.allOutput.trim()}")
                       }
                   }
               }
 
               private fun checkRoot() {
                   log("Checking root status...")
+
                   runBackground {
                       try {
                           val process = ProcessBuilder(
@@ -274,13 +317,15 @@ jobs:
                           }
 
                           val output = process.inputStream
-                              .bufferedReader().readText()
+                              .bufferedReader()
+                              .readText()
 
                           if (output.contains("uid=0")) {
                               log("ROOT DETECTED: $output")
                           } else {
                               log("ROOT NOT DETECTED.")
                           }
+
                       } catch (e: Exception) {
                           log("ROOT NOT DETECTED.")
                       }
@@ -298,10 +343,12 @@ jobs:
                   super.onCreate(savedInstanceState)
 
                   val scroll = ScrollView(this)
+
                   root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
                   root.setPadding(22, 22, 22, 22)
                   root.setBackgroundColor(Color.rgb(5, 5, 5))
+
                   scroll.addView(root)
                   setContentView(scroll)
 
@@ -310,9 +357,10 @@ jobs:
                   title.textSize = 29f
                   title.gravity = Gravity.CENTER
                   title.setTextColor(Color.rgb(55, 170, 255))
+
                   root.addView(title)
 
-                  label("QUEST 3S • VERSION 0.5.0")
+                  label("QUEST 3S • VERSION 0.6.0")
                   label("HEADSET PAIRING")
 
                   ip = input(
@@ -333,7 +381,9 @@ jobs:
                       InputType.TYPE_CLASS_NUMBER
                   )
 
-                  button("PAIR HEADSET") { pairDevice() }
+                  button("PAIR HEADSET") {
+                      pairDevice()
+                  }
 
                   connectPort = input(
                       "WIRELESS DEBUGGING PORT",
@@ -341,10 +391,23 @@ jobs:
                       InputType.TYPE_CLASS_NUMBER
                   )
 
-                  button("CONNECT HEADSET") { connectDevice() }
-                  button("CHECK ADB CONNECTION") { connectDevice() }
-                  button("DEVICE INFORMATION") { deviceInfo() }
-                  button("CHECK ROOT STATUS") { checkRoot() }
+                  button("CONNECT HEADSET") {
+                      connectDevice()
+                  }
+
+                  button("CHECK ADB CONNECTION") {
+                      connectDevice()
+                  }
+
+                  label("DEVICE TOOLS")
+
+                  button("DEVICE INFORMATION") {
+                      deviceInfo()
+                  }
+
+                  button("CHECK ROOT STATUS") {
+                      checkRoot()
+                  }
 
                   button("ROOT HEADSET") {
                       log("No verified root exploit is included.")
@@ -355,7 +418,9 @@ jobs:
                       startActivity(
                           Intent(
                               Intent.ACTION_VIEW,
-                              Uri.parse("https://github.com/justbytee/tiramisu")
+                              Uri.parse(
+                                  "https://github.com/justbytee/tiramisu"
+                              )
                           )
                       )
                   }
@@ -368,23 +433,38 @@ jobs:
                   console.setBackgroundColor(Color.rgb(15, 15, 15))
                   console.setPadding(12, 12, 12, 12)
                   console.text = "NOVA initialized.\nADB: disconnected"
+
                   root.addView(console)
               }
           }
           EOF
 
+      - name: Check generated project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s Nova/settings.gradle
+          test -s Nova/build.gradle
+          test -s Nova/app/build.gradle
+          test -s Nova/app/src/main/AndroidManifest.xml
+          test -s Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt
+
       - name: Build NOVA APK
         run: |
           cd Nova
-          gradle --no-daemon assembleDebug
+          gradle --no-daemon --stacktrace assembleDebug
 
       - name: Verify APK
+        shell: bash
         run: |
-          test -s Nova/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh Nova/app/build/outputs/apk/debug/app-debug.apk
+          set -euo pipefail
+          APK="Nova/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          file "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.5.0
+          name: NOVA-Quest-3S-v0.6.0
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
