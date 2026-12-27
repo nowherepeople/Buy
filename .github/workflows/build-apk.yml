@@ -1,5 +1,5 @@
 
-name: NOVA Quest 3S v0.4.0 Builder
+name: NOVA Quest 3S Builder
 
 on:
   workflow_dispatch:
@@ -9,31 +9,35 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Java 17
+      - name: Install Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
 
       - name: Install Android SDK
         run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-
           yes | "$SDKMANAGER" --licenses || true
-
           "$SDKMANAGER" --install \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "platforms;android-37"
 
-      - name: Create NOVA project
+      - name: Generate NOVA project
+        shell: bash
         run: |
           mkdir -p Nova/app/src/main/java/dev/nova/rooter
 
@@ -58,45 +62,60 @@ jobs:
 
           cat > Nova/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.7.3' apply false
+              id 'com.android.application' version '9.4.0' apply false
+              id 'org.jetbrains.kotlin.android' version '2.4.20' apply false
           }
           EOF
 
           cat > Nova/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m
+          org.gradle.jvmargs=-Xmx3g
           android.useAndroidX=true
           EOF
 
           cat > Nova/app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
           }
 
           android {
               namespace 'dev.nova.rooter'
-              compileSdk 35
+              compileSdk 37
 
               defaultConfig {
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 4
-                  versionName '0.4.0'
+                  versionCode 5
+                  versionName '0.5.0'
               }
 
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
               }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+
+          dependencies {
+              implementation 'com.flyfishxu:kadb:2.2.0'
           }
           EOF
 
           cat > Nova/app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+
               <application
                   android:theme="@android:style/Theme.Material.NoActionBar"
                   android:label="NOVA Rooter"
+                  android:usesCleartextTraffic="false"
                   android:allowBackup="false">
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
@@ -109,132 +128,274 @@ jobs:
           </manifest>
           EOF
 
-          cat > Nova/app/src/main/java/dev/nova/rooter/MainActivity.java <<'EOF'
-          package dev.nova.rooter;
+          cat > Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt <<'EOF'
+          package dev.nova.rooter
 
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.graphics.Color;
-          import android.widget.*;
-          import android.content.Intent;
-          import android.net.Uri;
-          import java.io.*;
+          import android.app.Activity
+          import android.os.Bundle
+          import android.graphics.Color
+          import android.view.Gravity
+          import android.view.View
+          import android.widget.*
+          import android.content.Intent
+          import android.net.Uri
+          import android.text.InputType
+          import com.flyfishxu.kadb.Kadb
+          import java.util.concurrent.TimeUnit
 
-          public class MainActivity extends Activity {
-              LinearLayout layout;
-              TextView console;
+          class MainActivity : Activity() {
 
-              void log(String s) {
-                  console.append("\n> " + s);
-              }
+              private lateinit var root: LinearLayout
+              private lateinit var console: TextView
+              private lateinit var ip: EditText
+              private lateinit var pairPort: EditText
+              private lateinit var connectPort: EditText
+              private lateinit var pairingCode: EditText
 
-              String prop(String key) {
-                  try {
-                      Process p = Runtime.getRuntime().exec(
-                          new String[]{"getprop", key});
-                      BufferedReader r = new BufferedReader(
-                          new InputStreamReader(p.getInputStream()));
-                      return r.readLine();
-                  } catch(Exception e) {
-                      return "Unavailable";
+              private fun log(message: String) {
+                  runOnUiThread {
+                      console.append("\n> $message")
                   }
               }
 
-              void button(String name, Runnable action) {
-                  Button b = new Button(this);
-                  b.setText(name);
-                  layout.addView(b);
-                  b.setOnClickListener(v -> action.run());
+              private fun label(value: String) {
+                  val t = TextView(this)
+                  t.text = value
+                  t.textSize = 14f
+                  t.setTextColor(Color.LTGRAY)
+                  t.setPadding(4, 12, 4, 4)
+                  root.addView(t)
               }
 
-              @Override
-              public void onCreate(Bundle b) {
-                  super.onCreate(b);
+              private fun input(
+                  title: String,
+                  hint: String,
+                  type: Int
+              ): EditText {
+                  label(title)
+                  val e = EditText(this)
+                  e.hint = hint
+                  e.inputType = type
+                  e.setSingleLine(true)
+                  e.setTextColor(Color.WHITE)
+                  e.setHintTextColor(Color.GRAY)
+                  root.addView(e)
+                  return e
+              }
 
-                  ScrollView scroll = new ScrollView(this);
-                  layout = new LinearLayout(this);
-                  layout.setOrientation(1);
-                  layout.setPadding(24,24,24,24);
-                  layout.setBackgroundColor(Color.rgb(12,16,24));
-                  scroll.addView(layout);
-                  setContentView(scroll);
+              private fun button(
+                  title: String,
+                  action: () -> Unit
+              ) {
+                  val b = Button(this)
+                  b.text = title
+                  b.setTextColor(Color.WHITE)
+                  b.setBackgroundColor(Color.rgb(25, 65, 100))
+                  root.addView(
+                      b,
+                      LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                      )
+                  )
+                  b.setOnClickListener { action() }
+              }
 
-                  TextView title = new TextView(this);
-                  title.setText("NOVA ROOTER");
-                  title.setTextSize(28);
-                  title.setTextColor(Color.GREEN);
-                  layout.addView(title);
-
-                  TextView version = new TextView(this);
-                  version.setText("INDEPENDENT EDITION | v0.4.0");
-                  version.setTextColor(Color.WHITE);
-                  layout.addView(version);
-
-                  TextView heading = new TextView(this);
-                  heading.setText("\nLIVE CONSOLE");
-                  heading.setTextColor(Color.GREEN);
-                  layout.addView(heading);
-
-                  console = new TextView(this);
-                  console.setTextColor(Color.WHITE);
-                  console.setText("NOVA initialized. No external root manager required.");
-                  layout.addView(console);
-
-                  button("DEVICE INFORMATION", () -> {
-                      log("Model: " + prop("ro.product.model"));
-                      log("Device: " + prop("ro.product.device"));
-                      log("Android: " + prop("ro.build.version.release"));
-                      log("Build: " + prop("ro.build.display.id"));
-                      log("Kernel: " + System.getProperty("os.version"));
-                  });
-
-                  button("CHECK ROOT STATUS", () -> {
+              private fun runBackground(action: () -> Unit) {
+                  Thread {
                       try {
-                          Process p = Runtime.getRuntime().exec(
-                              new String[]{"su", "-c", "id"});
-                          BufferedReader r = new BufferedReader(
-                              new InputStreamReader(p.getInputStream()));
-                          String result = r.readLine();
-                          p.waitFor();
-                          if(result != null && result.contains("uid=0")) {
-                              log("ROOT CONFIRMED: " + result);
-                          } else {
-                              log("ROOT NOT AVAILABLE");
+                          action()
+                      } catch (e: Exception) {
+                          log("ERROR: ${e.message ?: "unknown error"}")
+                      }
+                  }.start()
+              }
+
+              private fun getHost(): String =
+                  ip.text.toString().trim()
+
+              private fun getPort(field: EditText): Int? =
+                  field.text.toString().trim().toIntOrNull()
+
+              private fun pairDevice() {
+                  val host = getHost()
+                  val port = getPort(pairPort)
+                  val code = pairingCode.text.toString().trim()
+
+                  if (host.isBlank() || port == null ||
+                      code.length != 6 || !code.all { it.isDigit() }) {
+                      log("Enter IP, pairing port, and six-digit code.")
+                      return
+                  }
+
+                  log("Starting ADB wireless pairing...")
+
+                  runBackground {
+                      Kadb.pair(host, port, code)
+                      runOnUiThread { pairingCode.text.clear() }
+                      log("PAIRING COMPLETED.")
+                      log("Now enter the normal debugging port.")
+                  }
+              }
+
+              private fun connectDevice() {
+                  val host = getHost()
+                  val port = getPort(connectPort)
+
+                  if (host.isBlank() || port == null) {
+                      log("Enter IP address and connection port.")
+                      return
+                  }
+
+                  log("Connecting to ADB...")
+
+                  runBackground {
+                      Kadb.create(host, port).use { adb ->
+                          val response = adb.shell("echo NOVA_CONNECTED")
+                          if (response.exitCode != 0) {
+                              throw Exception(response.output)
                           }
-                      } catch(Exception e) {
-                          log("ROOT NOT DETECTED");
+                          log("CONNECTED: ${response.output.trim()}")
                       }
-                  });
+                  }
+              }
 
-                  button("ROOT HEADSET", () -> {
-                      log("Starting compatibility checks...");
-                      log("Kernel: " + System.getProperty("os.version"));
-                      log("Tiramisu compatibility is not verified.");
-                      log("No exploit is bundled for this kernel.");
-                      log("Root operation safely stopped.");
-                  });
-
-                  button("TIRAMISU COMPATIBILITY", () -> {
-                      log("Checking known kernel target...");
-                      log("Expected: 5.10.252-g3da587732ff5");
-                      log("Your reported kernel: 5.10.252-ge3ce31dc3774");
-                      log("Kernel mismatch. Compatibility unconfirmed.");
-                  });
-
-                  button("OPEN TIRAMISU PROJECT", () -> {
+              private fun checkRoot() {
+                  log("Checking root status...")
+                  runBackground {
                       try {
-                          startActivity(new Intent(
-                              Intent.ACTION_VIEW,
-                              Uri.parse("https://github.com/justbytee/tiramisu")));
-                      } catch(Exception e) {
-                          log("Could not open browser.");
+                          val process = ProcessBuilder(
+                              "su", "-c", "id"
+                          ).redirectErrorStream(true).start()
+
+                          val finished = process.waitFor(
+                              5, TimeUnit.SECONDS
+                          )
+
+                          if (!finished) {
+                              process.destroyForcibly()
+                              log("Root check timed out.")
+                              return@runBackground
+                          }
+
+                          val output = process.inputStream
+                              .bufferedReader().readText()
+
+                          if (output.contains("uid=0")) {
+                              log("ROOT DETECTED: $output")
+                          } else {
+                              log("ROOT NOT DETECTED.")
+                          }
+                      } catch (e: Exception) {
+                          log("ROOT NOT DETECTED.")
                       }
-                  });
+                  }
+              }
+
+              private fun deviceInfo() {
+                  log("DEVICE: ${android.os.Build.MODEL}")
+                  log("ANDROID: ${android.os.Build.VERSION.RELEASE}")
+                  log("BUILD: ${android.os.Build.DISPLAY}")
+                  log("KERNEL: ${System.getProperty("os.version")}")
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val scroll = ScrollView(this)
+                  root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setPadding(22, 22, 22, 22)
+                  root.setBackgroundColor(Color.rgb(5, 5, 5))
+                  scroll.addView(root)
+                  setContentView(scroll)
+
+                  val title = TextView(this)
+                  title.text = "NOVA ROOTER"
+                  title.textSize = 29f
+                  title.gravity = Gravity.CENTER
+                  title.setTextColor(Color.rgb(55, 170, 255))
+                  root.addView(title)
+
+                  label("QUEST 3S • VERSION 0.5.0")
+                  label("HEADSET PAIRING")
+
+                  ip = input(
+                      "HEADSET IP ADDRESS",
+                      "192.168.1.100",
+                      InputType.TYPE_CLASS_TEXT
+                  )
+
+                  pairPort = input(
+                      "PAIRING PORT",
+                      "pairing port",
+                      InputType.TYPE_CLASS_NUMBER
+                  )
+
+                  pairingCode = input(
+                      "SIX-DIGIT PAIRING CODE",
+                      "123456",
+                      InputType.TYPE_CLASS_NUMBER
+                  )
+
+                  button("PAIR HEADSET") {
+                      pairDevice()
+                  }
+
+                  connectPort = input(
+                      "WIRELESS DEBUGGING PORT",
+                      "connection port",
+                      InputType.TYPE_CLASS_NUMBER
+                  )
+
+                  button("CONNECT HEADSET") {
+                      connectDevice()
+                  }
+
+                  button("CHECK ADB CONNECTION") {
+                      connectDevice()
+                  }
+
+                  label("DEVICE TOOLS")
+
+                  button("DEVICE INFORMATION") {
+                      deviceInfo()
+                  }
+
+                  button("CHECK ROOT STATUS") {
+                      checkRoot()
+                  }
+
+                  button("ROOT HEADSET") {
+                      log("No verified root exploit is included.")
+                      log("No root operation performed.")
+                  }
+
+                  button("OPEN TIRAMISU PROJECT") {
+                      startActivity(
+                          Intent(
+                              Intent.ACTION_VIEW,
+                              Uri.parse(
+                                  "https://github.com/justbytee/tiramisu"
+                              )
+                          )
+                      )
+                  }
+
+                  label("LIVE CONSOLE")
+
+                  console = TextView(this)
+                  console.textSize = 13f
+                  console.setTextColor(Color.rgb(80, 220, 130))
+                  console.setBackgroundColor(Color.rgb(15, 15, 15))
+                  console.setPadding(12, 12, 12, 12)
+                  console.text = "NOVA initialized.\nADB: disconnected"
+                  root.addView(console)
               }
           }
           EOF
 
-      - name: Build APK
+      - name: Build NOVA APK
         run: |
           cd Nova
           gradle --no-daemon assembleDebug
@@ -242,11 +403,10 @@ jobs:
       - name: Verify APK
         run: |
           test -s Nova/app/build/outputs/apk/debug/app-debug.apk
-          $ANDROID_HOME/build-tools/35.0.0/aapt dump badging \
-            Nova/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh Nova/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.4.0
+          name: NOVA-Quest-3S-v0.5.0
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
