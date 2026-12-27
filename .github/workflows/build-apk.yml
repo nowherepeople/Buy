@@ -4,7 +4,8 @@ name: NOVA Quest 3S Builder
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
@@ -29,16 +30,27 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Accept Android SDK licenses and install packages
+      - name: Prepare Android SDK licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$ANDROID_HOME/licenses"
+
+          cat > "$ANDROID_HOME/licenses/android-sdk-license" <<'EOF'
+          8933bad161af4178b1185d1a37fbf41ea5269c55
+          d56f5187479451eabf01fb78af6dfcb131a6481e
+          24333f8a63b6825ea9c5514f83c2829b004d1fee
+          EOF
+
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
 
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          mkdir -p "$ANDROID_HOME/licenses"
-
-          yes | "$SDKMANAGER" --licenses
+          test -x "$SDKMANAGER"
 
           "$SDKMANAGER" --install \
             "platform-tools" \
@@ -101,8 +113,8 @@ jobs:
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 6
-                  versionName '0.6.0'
+                  versionCode 7
+                  versionName '0.7.0'
               }
 
               compileOptions {
@@ -117,6 +129,7 @@ jobs:
 
           dependencies {
               implementation 'com.flyfishxu:kadb:2.2.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
           }
           EOF
 
@@ -287,12 +300,10 @@ jobs:
                           val response = adb.shell("echo NOVA_CONNECTED")
 
                           if (response.exitCode != 0) {
-                              throw Exception(
-                                  response.allOutput
-                              )
+                              throw Exception(response.output)
                           }
 
-                          log("CONNECTED: ${response.allOutput.trim()}")
+                          log("CONNECTED: ${response.output.trim()}")
                       }
                   }
               }
@@ -360,7 +371,7 @@ jobs:
 
                   root.addView(title)
 
-                  label("QUEST 3S • VERSION 0.6.0")
+                  label("QUEST 3S • VERSION 0.7.0")
                   label("HEADSET PAIRING")
 
                   ip = input(
@@ -439,10 +450,11 @@ jobs:
           }
           EOF
 
-      - name: Check generated project
+      - name: Validate generated files
         shell: bash
         run: |
           set -euo pipefail
+
           test -s Nova/settings.gradle
           test -s Nova/build.gradle
           test -s Nova/app/build.gradle
@@ -458,7 +470,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           APK="Nova/app/build/outputs/apk/debug/app-debug.apk"
+
           test -s "$APK"
           file "$APK"
           ls -lh "$APK"
@@ -466,5 +480,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.6.0
+          name: NOVA-Quest-3S-v0.7.0
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
