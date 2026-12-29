@@ -6,10 +6,12 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
-
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -27,34 +29,22 @@ jobs:
       - name: Install Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.6.0'
-
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: |
-          set -e
-          mkdir -p "$ANDROID_HOME/licenses"
-          cat > "$ANDROID_HOME/licenses/android-sdk-license" <<'EOF'
-          8933bad161af4178b1185d1a37fbf41ea5269c55
-          d56f5187479451eabf01fb78af6dfcb131a6481e
-          24333f8a63b6825ea9c5514f83c2829b004d1fee
-          EOF
+          gradle-version: '8.9'
 
       - name: Install Android SDK
         shell: bash
         run: |
-          set -e
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$SDKMANAGER" --install \
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Generate NOVA project
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           mkdir -p Nova/app/src/main/java/dev/nova/rooter
 
           cat > Nova/settings.gradle <<'EOF'
@@ -65,7 +55,6 @@ jobs:
                   gradlePluginPortal()
               }
           }
-
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -74,14 +63,14 @@ jobs:
                   maven { url 'https://jitpack.io' }
               }
           }
-
           rootProject.name = "NOVA"
           include(":app")
           EOF
 
           cat > Nova/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '9.4.0' apply false
+              id 'com.android.application' version '8.7.3' apply false
+              id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
           }
           EOF
 
@@ -94,18 +83,19 @@ jobs:
           cat > Nova/app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
           }
 
           android {
               namespace 'dev.nova.rooter'
-              compileSdk 36
+              compileSdk 35
 
               defaultConfig {
                   applicationId 'dev.nova.rooter'
                   minSdk 23
                   targetSdk 28
-                  versionCode 8
-                  versionName '0.5.4'
+                  versionCode 10
+                  versionName '0.6.1'
               }
 
               compileOptions {
@@ -115,17 +105,14 @@ jobs:
 
               packaging {
                   resources {
-                      excludes += [
-                          'META-INF/LICENSE.md',
-                          'META-INF/NOTICE.md'
-                      ]
+                      excludes += ['META-INF/LICENSE.md', 'META-INF/NOTICE.md']
                   }
               }
           }
 
           dependencies {
               implementation 'com.flyfishxu:kadb:2.2.0'
-              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
+              implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0'
           }
           EOF
 
@@ -133,13 +120,11 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-
               <application
                   android:theme="@android:style/Theme.Material.NoActionBar"
                   android:label="NOVA"
                   android:usesCleartextTraffic="false"
                   android:allowBackup="false">
-
                   <activity
                       android:name=".MainActivity"
                       android:exported="true">
@@ -157,22 +142,16 @@ jobs:
 
           import android.app.Activity
           import android.os.Bundle
-          import android.os.Build
           import android.graphics.Color
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.view.Gravity
-          import android.view.View
           import android.widget.*
-          import android.content.Intent
-          import android.net.Uri
           import android.text.InputType
           import com.flyfishxu.kadb.Kadb
           import kotlinx.coroutines.runBlocking
-          import java.util.concurrent.TimeUnit
 
           class MainActivity : Activity() {
-
               private val blue = Color.rgb(45, 145, 255)
               private val green = Color.rgb(50, 220, 145)
               private val dark = Color.rgb(7, 12, 20)
@@ -180,7 +159,6 @@ jobs:
               private val muted = Color.rgb(145, 165, 185)
               private val white = Color.rgb(235, 245, 255)
 
-              private lateinit var main: LinearLayout
               private lateinit var page: LinearLayout
               private lateinit var tabs: LinearLayout
               private lateinit var statusText: TextView
@@ -189,686 +167,474 @@ jobs:
               private lateinit var pairPort: EditText
               private lateinit var connectPort: EditText
               private lateinit var pairingCode: EditText
-
               private val history = StringBuilder()
-              private var currentTab = "CONNECT"
+              private val prefs by lazy { getSharedPreferences("nova_headset_state", MODE_PRIVATE) }
 
-              private fun dp(value: Int): Int =
-                  (value * resources.displayMetrics.density).toInt()
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-              private fun rounded(
-                  color: Int,
-                  radius: Int = 18,
-                  strokeColor: Int = Color.TRANSPARENT
-              ): GradientDrawable {
-                  return GradientDrawable().apply {
+              private fun rounded(color: Int, radius: Int = 18, stroke: Int = Color.TRANSPARENT) =
+                  GradientDrawable().apply {
                       setColor(color)
                       cornerRadius = dp(radius).toFloat()
-                      if (strokeColor != Color.TRANSPARENT) {
-                          setStroke(dp(1), strokeColor)
-                      }
+                      if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
                   }
-              }
 
               private fun log(message: String) {
-                  synchronized(history) {
-                      history.append("> ").append(message).append("\n")
-                  }
-
+                  synchronized(history) { history.append("> ").append(message).append('\n') }
                   runOnUiThread {
                       if (::console.isInitialized) {
-                          console.text = synchronized(history) {
-                              history.toString()
-                          }
+                          console.text = synchronized(history) { history.toString() }
                       }
                   }
               }
 
-              private fun sectionTitle(
-                  parent: LinearLayout,
-                  value: String
-              ) {
-                  val text = TextView(this)
-                  text.text = value
-                  text.textSize = 13f
-                  text.setTextColor(green)
-                  text.typeface = Typeface.DEFAULT_BOLD
-                  text.letterSpacing = 0.08f
-                  text.setPadding(2, dp(18), 2, dp(8))
-                  parent.addView(text)
-              }
-
-              private fun bodyText(
-                  parent: LinearLayout,
-                  value: String,
-                  color: Int = muted,
-                  size: Float = 14f
-              ): TextView {
-                  val text = TextView(this)
-                  text.text = value
-                  text.textSize = size
-                  text.setTextColor(color)
-                  text.setPadding(2, dp(5), 2, dp(5))
-                  parent.addView(text)
-                  return text
-              }
-
-              private fun card(): LinearLayout {
-                  val box = LinearLayout(this)
-                  box.orientation = LinearLayout.VERTICAL
-                  box.setPadding(dp(16), dp(14), dp(16), dp(14))
-                  box.background = rounded(panel, 20, Color.rgb(32, 54, 75))
-                  val params = LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      LinearLayout.LayoutParams.WRAP_CONTENT
-                  )
-                  params.bottomMargin = dp(12)
-                  page.addView(box, params)
-                  return box
-              }
-
-              private fun actionButton(
-                  parent: LinearLayout,
-                  title: String,
-                  color: Int = blue,
-                  action: () -> Unit
-              ) {
-                  val button = Button(this)
-                  button.text = title
-                  button.textSize = 13f
-                  button.typeface = Typeface.DEFAULT_BOLD
-                  button.setTextColor(Color.WHITE)
-                  button.isAllCaps = false
-                  button.background = rounded(color, 15)
-
-                  val params = LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      dp(52)
-                  )
-                  params.topMargin = dp(8)
-                  parent.addView(button, params)
-                  button.setOnClickListener { action() }
-              }
-
-              private fun inputField(
-                  parent: LinearLayout,
-                  title: String,
-                  hint: String,
-                  type: Int
-              ): EditText {
-                  bodyText(parent, title.uppercase(), muted, 11f)
-
-                  val field = EditText(this)
-                  field.hint = hint
-                  field.inputType = type
-                  field.setSingleLine(true)
-                  field.textSize = 14f
-                  field.setTextColor(white)
-                  field.setHintTextColor(Color.rgb(100, 120, 140))
-                  field.setPadding(dp(13), 0, dp(13), 0)
-                  field.background = rounded(
-                      Color.rgb(8, 16, 27),
-                      13,
-                      Color.rgb(40, 65, 88)
-                  )
-
-                  val params = LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      dp(50)
-                  )
-                  params.bottomMargin = dp(10)
-                  parent.addView(field, params)
-                  return field
-              }
-
-              private fun updateStatus(value: String, color: Int) {
+              private fun status(value: String, color: Int) {
                   runOnUiThread {
                       statusText.text = value
                       statusText.setTextColor(color)
                   }
               }
 
-              private fun runBackground(action: () -> Unit) {
+              private fun backgroundTask(block: () -> Unit) {
                   Thread {
                       try {
-                          action()
+                          block()
                       } catch (e: Exception) {
-                          log("ERROR: ${e.message ?: "Unknown error"}")
-                          updateStatus("ACTION FAILED", Color.RED)
+                          log("ERROR: ${e.message ?: "operation failed"}")
+                          status("ACTION FAILED", Color.RED)
                       }
                   }.start()
               }
 
-              private fun getHost(): String =
-                  ip.text.toString().trim()
+              private fun host() = ip.text.toString().trim()
+              private fun port(field: EditText) = field.text.toString().trim().toIntOrNull()
 
-              private fun getPort(field: EditText): Int? =
-                  field.text.toString().trim().toIntOrNull()
+              private fun shell(command: String): String {
+                  val address = host()
+                  val tcpPort = port(connectPort) ?: throw Exception("Enter the headset debugging port.")
+                  if (address.isBlank()) throw Exception("Enter the headset IP address.")
+                  return Kadb.create(address, tcpPort).use { adb ->
+                      val result = adb.shell(command)
+                      val output = result.output.trim()
+                      if (result.exitCode != 0) throw Exception(output.ifBlank { "Headset command failed." })
+                      output
+                  }
+              }
 
-              private fun pairDevice() {
-                  val host = getHost()
-                  val port = getPort(pairPort)
+              private fun prop(name: String) =
+                  shell("getprop '${name.replace("'", "")}'")
+
+              private fun addTitle(parent: LinearLayout, value: String) {
+                  val t = TextView(this).apply {
+                      text = value
+                      textSize = 13f
+                      setTextColor(green)
+                      typeface = Typeface.DEFAULT_BOLD
+                      letterSpacing = 0.08f
+                      setPadding(2, dp(18), 2, dp(8))
+                  }
+                  parent.addView(t)
+              }
+
+              private fun text(parent: LinearLayout, value: String, color: Int = muted, size: Float = 14f) {
+                  parent.addView(TextView(this).apply {
+                      text = value
+                      textSize = size
+                      setTextColor(color)
+                      setPadding(2, dp(5), 2, dp(5))
+                  })
+              }
+
+              private fun card(): LinearLayout {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(14), dp(16), dp(14))
+                      background = rounded(panel, 20, Color.rgb(32, 54, 75))
+                  }
+                  page.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+                  return box
+              }
+
+              private fun button(parent: LinearLayout, label: String, color: Int = blue, action: () -> Unit) {
+                  parent.addView(Button(this).apply {
+                      text = label
+                      textSize = 13f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(Color.WHITE)
+                      isAllCaps = false
+                      background = rounded(color, 15)
+                      setOnClickListener { action() }
+                  }, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+              }
+
+              private fun field(parent: LinearLayout, label: String, hint: String, type: Int): EditText {
+                  text(parent, label, muted, 11f)
+                  return EditText(this).apply {
+                      this.hint = hint
+                      inputType = type
+                      setSingleLine(true)
+                      textSize = 14f
+                      setTextColor(white)
+                      setHintTextColor(Color.rgb(100, 120, 140))
+                      setPadding(dp(13), 0, dp(13), 0)
+                      background = rounded(Color.rgb(8, 16, 27), 13, Color.rgb(40, 65, 88))
+                      parent.addView(this, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(10) })
+                  }
+              }
+
+              private fun pair() {
+                  val address = host()
+                  val tcpPort = port(pairPort)
                   val code = pairingCode.text.toString().trim()
-
-                  if (host.isBlank() || port == null ||
-                      code.length != 6 || !code.all { it.isDigit() }) {
-                      log("Enter the headset IP, pairing port, and six-digit code.")
+                  if (address.isBlank() || tcpPort == null || code.length != 6 || !code.all { it.isDigit() }) {
+                      log("Enter headset IP, pairing port, and six-digit pairing code.")
                       return
                   }
-
                   log("Starting wireless ADB pairing...")
-                  updateStatus("PAIRING", blue)
-
-                  runBackground {
-                      runBlocking {
-                          Kadb.pair(host, port, code)
-                      }
-
-                      runOnUiThread {
-                          pairingCode.text.clear()
-                      }
-
-                      log("Pairing request completed.")
-                      log("Enter the normal debugging port and connect.")
-                      updateStatus("PAIRING COMPLETE", green)
+                  status("PAIRING", blue)
+                  backgroundTask {
+                      runBlocking { Kadb.pair(address, tcpPort, code) }
+                      runOnUiThread { pairingCode.text.clear() }
+                      log("Pairing request completed. Enter the debugging port and connect.")
+                      status("PAIRING COMPLETE", green)
                   }
               }
 
-              private fun connectDevice() {
-                  val host = getHost()
-                  val port = getPort(connectPort)
-
-                  if (host.isBlank() || port == null) {
-                      log("Enter the headset IP and debugging port.")
-                      return
-                  }
-
-                  log("Connecting to $host:$port...")
-                  updateStatus("CONNECTING", blue)
-
-                  runBackground {
-                      Kadb.create(host, port).use { adb ->
-                          val response = adb.shell("echo NOVA_CONNECTED")
-
-                          if (response.exitCode != 0 ||
-                              !response.output.contains("NOVA_CONNECTED")) {
-                              throw Exception("ADB did not return the expected response.")
-                          }
-
-                          log("ADB connection verified.")
-                          log("Response: ${response.output.trim()}")
-                          updateStatus("CONNECTED", green)
-                      }
+              private fun connect() {
+                  log("Connecting to ${host()}...")
+                  status("CONNECTING", blue)
+                  backgroundTask {
+                      val response = shell("echo NOVA_CONNECTED")
+                      if (!response.contains("NOVA_CONNECTED")) throw Exception("ADB response was not verified.")
+                      log("ADB connection verified: $response")
+                      status("CONNECTED", green)
                   }
               }
 
-              private fun deviceInfo() {
-                  log("DEVICE: ${Build.MODEL}")
-                  log("ANDROID: ${Build.VERSION.RELEASE}")
-                  log("ANDROID SDK: ${Build.VERSION.SDK_INT}")
-                  log("BUILD: ${Build.DISPLAY}")
-                  log("KERNEL: ${System.getProperty("os.version")}")
-              }
-
-              private fun checkRoot() {
-                  log("Checking whether this app already has root access...")
-                  updateStatus("CHECKING ROOT", blue)
-
-                  runBackground {
-                      var process: Process? = null
-
-                      try {
-                          process = ProcessBuilder(
-                              "su", "-c", "id"
-                          ).redirectErrorStream(true).start()
-
-                          val finished = process.waitFor(
-                              5, TimeUnit.SECONDS
-                          )
-
-                          if (!finished) {
-                              process.destroyForcibly()
-                              log("Root check timed out.")
-                              updateStatus("ROOT UNKNOWN", muted)
-                              return@runBackground
-                          }
-
-                          val output = process.inputStream
-                              .bufferedReader().use { it.readText() }.trim()
-
-                          if (process.exitValue() == 0 &&
-                              output.contains("uid=0")) {
-                              log("ROOT VERIFIED: $output")
-                              updateStatus("ROOT VERIFIED", green)
-                          } else {
-                              log("No root permission detected.")
-                              log("su response: ${output.ifBlank { "(empty)" }}")
-                              updateStatus("NOT ROOTED", Color.rgb(255, 190, 75))
-                          }
-                      } catch (e: Exception) {
-                          log("No usable su command: ${e.message ?: "not found"}")
-                          updateStatus("NOT ROOTED", Color.rgb(255, 190, 75))
-                      } finally {
-                          process?.destroy()
-                      }
+              private fun readDeviceInfo() {
+                  log("Reading identity and firmware from the CONNECTED HEADSET.")
+                  status("READING HEADSET", blue)
+                  backgroundTask {
+                      val manufacturer = prop("ro.product.manufacturer")
+                      val model = prop("ro.product.model")
+                      val device = prop("ro.product.device")
+                      val android = prop("ro.build.version.release")
+                      val sdk = prop("ro.build.version.sdk")
+                      val display = prop("ro.build.display.id")
+                      val incremental = prop("ro.build.version.incremental")
+                      val fingerprint = prop("ro.build.fingerprint")
+                      val kernel = shell("uname -r")
+                      val boot = prop("sys.boot_completed")
+                      log("MANUFACTURER: $manufacturer")
+                      log("MODEL: $model")
+                      log("PRODUCT DEVICE: $device")
+                      log("ANDROID: $android (SDK $sdk)")
+                      log("BUILD DISPLAY: $display")
+                      log("BUILD INCREMENTAL: $incremental")
+                      log("FINGERPRINT: $fingerprint")
+                      log("KERNEL: $kernel")
+                      log("BOOT COMPLETE: $boot")
+                      status("HEADSET READ", green)
                   }
               }
 
               private fun checkCompatibility() {
-                  val kernel = System.getProperty("os.version") ?: "unknown"
-                  val sdk = Build.VERSION.SDK_INT
-
-                  log("Checking NOVA target profile...")
-                  log("Detected kernel: $kernel")
-                  log("Detected Android SDK: $sdk")
-
-                  if (kernel == "5.10.252-ge3ce31dc3774" && sdk == 34) {
-                      log("Device matches the recorded research target.")
-                      log("Exploit compatibility is NOT yet verified.")
-                      updateStatus("TARGET IDENTIFIED", green)
-                  } else {
-                      log("Device does not match the recorded target profile.")
-                      log("No exploit will be attempted.")
-                      updateStatus("PROFILE MISMATCH", Color.rgb(255, 190, 75))
+                  log("Checking live Quest target profile...")
+                  status("CHECKING COMPATIBILITY", blue)
+                  backgroundTask {
+                      val device = prop("ro.product.device")
+                      val model = prop("ro.product.model")
+                      val sdk = prop("ro.build.version.sdk")
+                      val kernel = shell("uname -r")
+                      val incremental = prop("ro.build.version.incremental")
+                      val display = prop("ro.build.display.id")
+                      val fingerprint = prop("ro.build.fingerprint")
+                      val isQuest3S = device.equals("eureka", true) || model.contains("Quest 3S", true)
+                      val isAndroid14 = sdk == "34"
+                      val isKernelMatch = kernel == "5.10.252-ge3ce31dc3774"
+                      val buildMatch = listOf(incremental, display, fingerprint).any {
+                          it.contains("4183210031400610", true)
+                      }
+                      log("DEVICE: $device / $model")
+                      log("SDK: $sdk")
+                      log("KERNEL: $kernel")
+                      log("INCREMENTAL: $incremental")
+                      log("DISPLAY: $display")
+                      log("FINGERPRINT: $fingerprint")
+                      if (isQuest3S && isAndroid14 && isKernelMatch) {
+                          log("QUEST 3S RESEARCH PROFILE MATCHED.")
+                          log(if (buildMatch) "REPORTED BUILD IDENTIFIER MATCHED." else "BUILD IDENTIFIER NOT CONFIRMED.")
+                          log("PROFILE MATCH DOES NOT VALIDATE AN EXPLOIT.")
+                          status("PROFILE MATCH — UNVERIFIED", green)
+                      } else {
+                          log("TARGET PROFILE MISMATCH. NO ROOT OPERATION IS AVAILABLE.")
+                          status("PROFILE MISMATCH", Color.rgb(255, 190, 75))
+                      }
                   }
               }
 
-              private fun rootDiagnostics() {
-                  log("--------------------------------")
-                  log("NOVA ROOT DIAGNOSTICS")
-                  log("--------------------------------")
-                  log("Device: ${Build.MODEL}")
-                  log("Build: ${Build.DISPLAY}")
-                  log("Kernel: ${System.getProperty("os.version")}")
-                  log("Android SDK: ${Build.VERSION.SDK_INT}")
+              private fun checkRoot() {
+                  log("Checking root on the CONNECTED HEADSET, not this phone...")
+                  status("CHECKING HEADSET ROOT", blue)
+                  backgroundTask {
+                      val result = try { shell("su -c 'id -u'") } catch (e: Exception) { e.message ?: "su unavailable" }
+                      if (result.trim() == "0" || result.contains("uid=0")) {
+                          log("HEADSET ROOT VERIFIED: $result")
+                          status("HEADSET ROOT VERIFIED", green)
+                      } else {
+                          log("HEADSET ROOT NOT VERIFIED: ${result.ifBlank { "no response" }}")
+                          log("ADB shell access alone does not mean the headset is rooted.")
+                          status("HEADSET NOT ROOTED", Color.rgb(255, 190, 75))
+                      }
+                  }
+              }
 
+              private fun checkManager() {
+                  log("Checking root-manager traces on the headset...")
+                  status("CHECKING MANAGER", blue)
+                  backgroundTask {
+                      val packages = shell("pm list packages | grep -Ei 'magisk|singularity' || true")
+                      val suFiles = shell("for p in /system/bin/su /system/xbin/su /debug_ramdisk/su /sbin/su; do if [ -x \"\$p\" ]; then echo \"\$p\"; fi; done")
+                      val daemon = shell("if [ -S /data/adb/magisk/magiskd.sock ] || [ -e /data/adb/magisk.db ]; then echo PRESENT; else echo NOT_FOUND; fi")
+                      log("MANAGER PACKAGES: ${packages.ifBlank { "none detected" }}")
+                      log("SU PATHS: ${suFiles.ifBlank { "none detected" }}")
+                      log("MAGISK DATA: $daemon")
+                      val found = packages.isNotBlank() || suFiles.isNotBlank() || daemon == "PRESENT"
+                      status(if (found) "ROOT COMPONENTS FOUND" else "NO ROOT COMPONENTS", if (found) green else Color.rgb(255, 190, 75))
+                  }
+              }
+
+              private fun checkReboot() {
+                  log("Checking headset boot state and reboot identifier...")
+                  status("CHECKING BOOT STATE", blue)
+                  backgroundTask {
+                      val complete = prop("sys.boot_completed")
+                      val bootId = shell("cat /proc/sys/kernel/random/boot_id")
+                      val previous = prefs.getString("boot_id", null)
+                      if (complete != "1") {
+                          log("HEADSET BOOT IS NOT COMPLETE.")
+                          status("HEADSET NOT READY", Color.rgb(255, 190, 75))
+                      } else {
+                          prefs.edit().putString("boot_id", bootId).apply()
+                          if (previous == null) log("Boot identifier saved; no previous session to compare.")
+                          else if (previous != bootId) log("HEADSET REBOOT DETECTED.")
+                          else log("No reboot detected since the previous check.")
+                          status(if (previous != null && previous != bootId) "REBOOT DETECTED" else "BOOT COMPLETE", green)
+                      }
+                  }
+              }
+
+              private fun diagnostics() {
+                  log("========== NOVA READ-ONLY DIAGNOSTICS ==========")
+                  readDeviceInfo()
                   checkCompatibility()
-                  log("Checking existing root permission...")
                   checkRoot()
-
-                  log("No kernel exploit is bundled in this build.")
-                  log("No system partitions or settings were modified.")
+                  checkManager()
+                  checkReboot()
+                  log("No partitions or system settings were modified.")
+                  log("No kernel exploit is bundled or executed.")
               }
 
               private fun showTab(name: String) {
-                  currentTab = name
                   page.removeAllViews()
-
                   for (i in 0 until tabs.childCount) {
                       val tab = tabs.getChildAt(i) as TextView
                       val selected = tab.tag == name
                       tab.setTextColor(if (selected) white else muted)
-                      tab.background = rounded(
-                          if (selected) Color.rgb(27, 86, 125)
-                          else Color.TRANSPARENT,
-                          13
-                      )
+                      tab.background = rounded(if (selected) Color.rgb(27, 86, 125) else Color.TRANSPARENT, 13)
                   }
-
                   when (name) {
-                      "CONNECT" -> buildConnectPage()
-                      "ROOTING" -> buildRootPage()
-                      "CONSOLE" -> buildConsolePage()
+                      "CONNECT" -> buildConnect()
+                      "ROOTING" -> buildRoot()
+                      else -> buildConsole()
                   }
               }
 
               private fun addTab(name: String) {
-                  val tab = TextView(this)
-                  tab.text = name
-                  tab.tag = name
-                  tab.gravity = Gravity.CENTER
-                  tab.textSize = 12f
-                  tab.typeface = Typeface.DEFAULT_BOLD
-                  tab.setPadding(dp(12), dp(13), dp(12), dp(13))
-                  tab.setTextColor(muted)
-                  tab.background = rounded(Color.TRANSPARENT, 13)
-
-                  val params = LinearLayout.LayoutParams(
-                      0,
-                      dp(46),
-                      1f
-                  )
-                  params.setMargins(dp(3), dp(3), dp(3), dp(3))
-                  tabs.addView(tab, params)
-                  tab.setOnClickListener { showTab(name) }
+                  val tab = TextView(this).apply {
+                      text = name
+                      tag = name
+                      gravity = Gravity.CENTER
+                      textSize = 12f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setPadding(dp(10), dp(13), dp(10), dp(13))
+                      setTextColor(muted)
+                      background = rounded(Color.TRANSPARENT, 13)
+                      setOnClickListener { showTab(name) }
+                  }
+                  tabs.addView(tab, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                      setMargins(dp(3), dp(3), dp(3), dp(3))
+                  })
               }
 
-              private fun buildConnectPage() {
-                  sectionTitle(page, "WIRELESS CONNECTION")
-
-                  val connectionCard = card()
-                  bodyText(
-                      connectionCard,
-                      "PAIR YOUR QUEST 3S OVER WIRELESS ADB.",
-                      white,
-                      14f
-                  )
-
-                  ip = inputField(
-                      connectionCard,
-                      "HEADSET IP ADDRESS",
-                      "192.168.1.100",
-                      InputType.TYPE_CLASS_TEXT
-                  )
-
-                  pairPort = inputField(
-                      connectionCard,
-                      "PAIRING PORT",
-                      "Pairing port",
-                      InputType.TYPE_CLASS_NUMBER
-                  )
-
-                  pairingCode = inputField(
-                      connectionCard,
-                      "SIX-DIGIT PAIRING CODE",
-                      "123456",
-                      InputType.TYPE_CLASS_NUMBER
-                  )
-
-                  actionButton(
-                      connectionCard,
-                      "PAIR HEADSET",
-                      blue
-                  ) {
-                      pairDevice()
-                  }
-
-                  connectPort = inputField(
-                      connectionCard,
-                      "DEBUGGING PORT",
-                      "Wireless debugging port",
-                      InputType.TYPE_CLASS_NUMBER
-                  )
-
-                  actionButton(
-                      connectionCard,
-                      "CONNECT HEADSET",
-                      green
-                  ) {
-                      connectDevice()
-                  }
-
-                  sectionTitle(page, "DEVICE INFORMATION")
-
-                  val infoCard = card()
-                  bodyText(
-                      infoCard,
-                      "Read the Android version, build fingerprint, and kernel.",
-                      muted
-                  )
-
-                  actionButton(infoCard, "READ DEVICE INFORMATION") {
-                      deviceInfo()
-                  }
-
-                  actionButton(infoCard, "CHECK ADB CONNECTION", blue) {
-                      connectDevice()
-                  }
+              private fun buildConnect() {
+                  addTitle(page, "WIRELESS CONNECTION")
+                  val c = card()
+                  text(c, "PAIR YOUR QUEST OVER WIRELESS ADB.", white, 14f)
+                  ip = field(c, "HEADSET IP ADDRESS", "192.168.1.100", InputType.TYPE_CLASS_TEXT)
+                  pairPort = field(c, "PAIRING PORT", "Pairing port", InputType.TYPE_CLASS_NUMBER)
+                  pairingCode = field(c, "SIX-DIGIT PAIRING CODE", "123456", InputType.TYPE_CLASS_NUMBER)
+                  button(c, "PAIR HEADSET") { pair() }
+                  connectPort = field(c, "DEBUGGING PORT", "Wireless debugging port", InputType.TYPE_CLASS_NUMBER)
+                  button(c, "CONNECT HEADSET", green) { connect() }
+                  addTitle(page, "HEADSET INFORMATION")
+                  val info = card()
+                  text(info, "All device and firmware values are read from the connected Quest, not the phone.", muted)
+                  button(info, "READ HEADSET INFORMATION") { readDeviceInfo() }
+                  button(info, "VERIFY ADB CONNECTION", blue) { connect() }
               }
 
-              private fun buildRootPage() {
-                  sectionTitle(page, "ROOT CONTROL CENTER")
-
-                  val statusCard = card()
-                  bodyText(
-                      statusCard,
-                      "ROOT STATUS",
-                      green,
-                      12f
-                  )
-
-                  bodyText(
-                      statusCard,
-                      "No verified exploit is currently bundled.",
-                      white,
-                      16f
-                  )
-
-                  bodyText(
-                      statusCard,
-                      "NOVA checks your device before reporting compatibility. An identified target is not the same as a verified exploit.",
-                      muted
-                  )
-
-                  actionButton(
-                      statusCard,
-                      "CHECK EXISTING ROOT ACCESS",
-                      green
-                  ) {
-                      checkRoot()
-                  }
-
-                  actionButton(
-                      statusCard,
-                      "CHECK FIRMWARE COMPATIBILITY",
-                      blue
-                  ) {
-                      checkCompatibility()
-                  }
-
-                  sectionTitle(page, "TARGET PROFILE")
-
-                  val profile = card()
-                  bodyText(profile, "DEVICE: QUEST 3S", white)
-                  bodyText(profile, "ANDROID: 14 • SDK 34")
-                  bodyText(profile, "KERNEL TARGET:", green)
-                  bodyText(
-                      profile,
-                      "5.10.252-ge3ce31dc3774",
-                      white,
-                      14f
-                  )
-                  bodyText(
-                      profile,
-                      "BUILD: 4183210031400610",
-                      white
-                  )
-
-                  actionButton(
-                      profile,
-                      "RUN ROOT DIAGNOSTICS",
-                      blue
-                  ) {
-                      rootDiagnostics()
-                  }
-
-                  sectionTitle(page, "ROOT OPERATION")
-
+              private fun buildRoot() {
+                  addTitle(page, "ROOT CONTROL CENTER")
+                  val s = card()
+                  text(s, "ROOT STATUS", green, 12f)
+                  text(s, "Root checks run against the connected Quest.", white, 16f)
+                  text(s, "A firmware profile match is not proof that a rooting method works.", muted)
+                  button(s, "CHECK EXISTING HEADSET ROOT", green) { checkRoot() }
+                  button(s, "CHECK FIRMWARE COMPATIBILITY") { checkCompatibility() }
+                  button(s, "CHECK ROOT-MANAGER INSTALLATION") { checkManager() }
+                  button(s, "CHECK REBOOT STATE") { checkReboot() }
+                  addTitle(page, "RECORDED RESEARCH PROFILE")
+                  val p = card()
+                  text(p, "DEVICE: QUEST 3S (eureka)", white)
+                  text(p, "ANDROID: 14 • SDK 34")
+                  text(p, "KERNEL: 5.10.252-ge3ce31dc3774", white)
+                  text(p, "REPORTED BUILD: 4183210031400610", white)
+                  button(p, "RUN ALL READ-ONLY DIAGNOSTICS") { diagnostics() }
+                  addTitle(page, "ROOT OPERATION")
                   val warning = card()
-                  bodyText(
-                      warning,
-                      "EXPLOIT NOT VERIFIED",
-                      Color.rgb(255, 190, 75),
-                      15f
-                  )
-                  bodyText(
-                      warning,
-                      "NOVA will not execute an unverified kernel payload. The ROOT HEADSET operation remains disabled until a method is validated for this exact firmware.",
-                      muted
-                  )
-
-                  actionButton(
-                      warning,
-                      "ROOT HEADSET — NOT AVAILABLE",
-                      Color.rgb(65, 75, 88)
-                  ) {
-                      log("Root operation blocked: no verified compatible exploit.")
-                      updateStatus("EXPLOIT NOT VERIFIED", Color.rgb(255, 190, 75))
+                  text(warning, "EXPLOIT NOT VERIFIED", Color.rgb(255, 190, 75), 15f)
+                  text(warning, "This build does not contain Purple Client's privileged kernel exploit. The root action remains disabled; no unverified payload will be run.", muted)
+                  button(warning, "ROOT HEADSET — NOT AVAILABLE", Color.rgb(65, 75, 88)) {
+                      log("Root operation blocked: no independently verified compatible method is installed.")
+                      status("EXPLOIT NOT VERIFIED", Color.rgb(255, 190, 75))
                   }
               }
 
-              private fun buildConsolePage() {
-                  sectionTitle(page, "LIVE SYSTEM CONSOLE")
-
-                  val consoleCard = card()
-
-                  bodyText(
-                      consoleCard,
-                      "NOVA ACTIVITY LOG",
-                      green,
-                      12f
-                  )
-
-                  console = TextView(this)
-                  console.textSize = 12f
-                  console.typeface = Typeface.MONOSPACE
-                  console.setTextColor(green)
-                  console.setTextIsSelectable(true)
-                  console.setPadding(dp(13), dp(13), dp(13), dp(13))
-                  console.background = rounded(
-                      Color.rgb(3, 9, 14),
-                      14,
-                      Color.rgb(30, 75, 65)
-                  )
-                  console.text = synchronized(history) {
-                      history.toString()
-                  }.ifBlank { "NOVA initialized.\nWaiting for commands...\n" }
-
-                  val consoleParams = LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT,
-                      dp(380)
-                  )
-                  consoleCard.addView(console, consoleParams)
-
-                  actionButton(
-                      consoleCard,
-                      "CLEAR CONSOLE",
-                      blue
-                  ) {
-                      synchronized(history) {
-                          history.clear()
-                      }
+              private fun buildConsole() {
+                  addTitle(page, "LIVE SYSTEM CONSOLE")
+                  val c = card()
+                  text(c, "NOVA ACTIVITY LOG", green, 12f)
+                  console = TextView(this).apply {
+                      textSize = 12f
+                      typeface = Typeface.MONOSPACE
+                      setTextColor(green)
+                      setTextIsSelectable(true)
+                      setPadding(dp(13), dp(13), dp(13), dp(13))
+                      background = rounded(Color.rgb(3, 9, 14), 14, Color.rgb(30, 75, 65))
+                      text = synchronized(history) { history.toString() }.ifBlank { "NOVA initialized.\nWaiting for commands...\n" }
+                  }
+                  c.addView(console, LinearLayout.LayoutParams(-1, dp(380)))
+                  button(c, "CLEAR CONSOLE") {
+                      synchronized(history) { history.clear() }
                       console.text = "Console cleared.\n"
                       log("Console ready.")
                   }
-
-                  actionButton(
-                      consoleCard,
-                      "DEVICE INFORMATION",
-                      green
-                  ) {
-                      deviceInfo()
-                  }
+                  button(c, "READ HEADSET INFORMATION", green) { readDeviceInfo() }
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
                   window.statusBarColor = dark
                   window.navigationBarColor = dark
-
-                  val outer = LinearLayout(this)
-                  outer.orientation = LinearLayout.VERTICAL
-                  outer.setPadding(dp(16), dp(12), dp(16), dp(8))
-                  outer.setBackgroundColor(dark)
-
-                  val header = LinearLayout(this)
-                  header.orientation = LinearLayout.VERTICAL
-                  header.setPadding(dp(4), dp(8), dp(4), dp(12))
-
-                  val title = TextView(this)
-                  title.text = "NOVA"
-                  title.textSize = 30f
-                  title.typeface = Typeface.DEFAULT_BOLD
-                  title.setTextColor(blue)
-                  header.addView(title)
-
-                  val subtitle = TextView(this)
-                  subtitle.text = "QUEST DEVICE CONTROL"
-                  subtitle.textSize = 10f
-                  subtitle.letterSpacing = 0.18f
-                  subtitle.setTextColor(muted)
-                  header.addView(subtitle)
-
-                  val statusPanel = LinearLayout(this)
-                  statusPanel.orientation = LinearLayout.HORIZONTAL
-                  statusPanel.gravity = Gravity.CENTER_VERTICAL
-                  statusPanel.setPadding(dp(13), dp(10), dp(13), dp(10))
-                  statusPanel.background = rounded(panel, 14)
-
-                  val statusLabel = TextView(this)
-                  statusLabel.text = "SYSTEM"
-                  statusLabel.textSize = 11f
-                  statusLabel.setTextColor(muted)
-                  statusPanel.addView(statusLabel)
-
-                  statusText = TextView(this)
-                  statusText.text = "READY"
-                  statusText.textSize = 11f
-                  statusText.typeface = Typeface.DEFAULT_BOLD
-                  statusText.setTextColor(green)
-                  statusText.gravity = Gravity.END
-                  val statusParams = LinearLayout.LayoutParams(
-                      0,
-                      LinearLayout.LayoutParams.WRAP_CONTENT,
-                      1f
-                  )
-                  statusPanel.addView(statusText, statusParams)
-
+                  val outer = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(12), dp(16), dp(8))
+                      setBackgroundColor(dark)
+                  }
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(4), dp(8), dp(4), dp(12))
+                  }
+                  header.addView(TextView(this).apply {
+                      text = "NOVA"
+                      textSize = 30f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(blue)
+                  })
+                  header.addView(TextView(this).apply {
+                      text = "QUEST DEVICE CONTROL"
+                      textSize = 10f
+                      letterSpacing = 0.18f
+                      setTextColor(muted)
+                  })
+                  val statusPanel = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(13), dp(10), dp(13), dp(10))
+                      background = rounded(panel, 14)
+                  }
+                  statusPanel.addView(TextView(this).apply {
+                      text = "SYSTEM"
+                      textSize = 11f
+                      setTextColor(muted)
+                  })
+                  statusText = TextView(this).apply {
+                      text = "READY"
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(green)
+                      gravity = Gravity.END
+                  }
+                  statusPanel.addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
                   header.addView(statusPanel)
                   outer.addView(header)
-
-                  tabs = LinearLayout(this)
-                  tabs.orientation = LinearLayout.HORIZONTAL
-                  tabs.background = rounded(
-                      Color.rgb(12, 22, 34),
-                      16
-                  )
-                  tabs.setPadding(dp(3), dp(3), dp(3), dp(3))
-
+                  tabs = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      background = rounded(Color.rgb(12, 22, 34), 16)
+                      setPadding(dp(3), dp(3), dp(3), dp(3))
+                  }
                   addTab("CONNECT")
                   addTab("ROOTING")
                   addTab("CONSOLE")
                   outer.addView(tabs)
-
-                  val scroll = ScrollView(this)
-                  scroll.isFillViewport = true
-
-                  page = LinearLayout(this)
-                  page.orientation = LinearLayout.VERTICAL
-                  page.setPadding(0, dp(8), 0, dp(20))
-
+                  val scroll = ScrollView(this).apply { isFillViewport = true }
+                  page = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(0, dp(8), 0, dp(20))
+                  }
                   scroll.addView(page)
-                  outer.addView(
-                      scroll,
-                      LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          0,
-                          1f
-                      )
-                  )
-
+                  outer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
                   setContentView(outer)
-
                   log("NOVA initialized.")
-                  log("Quest 3S control interface ready.")
+                  log("Headset diagnostics read from ADB.")
                   log("Root exploit status: not verified.")
-
                   showTab("CONNECT")
               }
           }
           EOF
 
       - name: Verify generated project
+        shell: bash
         run: |
+          set -euo pipefail
           test -s Nova/settings.gradle
           test -s Nova/build.gradle
           test -s Nova/app/build.gradle
           test -s Nova/app/src/main/AndroidManifest.xml
           test -s Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt
+          grep -q 'private fun readDeviceInfo' Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt
+          grep -q 'private fun checkCompatibility' Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt
+          grep -q 'private fun checkRoot' Nova/app/src/main/java/dev/nova/rooter/MainActivity.kt
 
       - name: Build NOVA APK
+        shell: bash
         run: |
+          set -euo pipefail
           cd Nova
           gradle --no-daemon assembleDebug
 
       - name: Verify APK
+        shell: bash
         run: |
-          test -s Nova/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh Nova/app/build/outputs/apk/debug/app-debug.apk
+          set -euo pipefail
+          APK="Nova/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          sha256sum "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Quest-3S-v0.5.4
+          name: NOVA-Quest-3S-v0.6.1
           path: Nova/app/build/outputs/apk/debug/app-debug.apk
